@@ -1,0 +1,117 @@
+# GitHub Copilot
+# .gitignore: 针对 C++、Python、ROS2 (ROS2/colcon/ament) 的常见忽略项
+
+# --- 系统 & 编辑器 ---
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+.idea/
+.vscode/
+*.iml
+*.sublime-*
+
+# --- C/C++ / CMake ---
+# 编译输出 / 临时文件
+build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+install_manifest.txt
+compile_commands.json
+
+# 对象文件、库、可执行文件
+*.o
+*.obj
+*.lo
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.out
+*.elf
+
+# debug / profiler
+*.dSYM/
+*.gcda
+*.gcno
+*.prof
+
+# Qt 自动生成
+moc_*.cpp
+qrc_*.cpp
+ui_*.h
+
+# --- Python ---
+# 缓存 / 虚拟环境 / 包构建
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+ENV/
+.Python
+.python-version
+pip-wheel-metadata/
+*.egg-info/
+dist/
+build/
+.eggs/
+wheelhouse/
+*.egg
+
+# 测试/覆盖率
+.coverage
+.coverage.*
+.pytest_cache/
+nosetests.xml
+coverage.xml
+htmlcov/
+
+# 常见配置文件（通常包含敏感信息）
+.env
+.envrc
+
+# --- ROS2 / colcon / ament ---
+# colcon / ament 工作区输出
+build/
+install/
+log/
+
+# ROS 运行时、日志、bag 文件
+.ros/
+*.bag
+*.bag.*
+*.db3
+rosinstall
+ros2_workspace/
+colcon_core.log
+
+# catkin（兼容旧项目）
+devel/
+catkin_tools_prebuild/
+
+# ignore any generated message headers if you prefer
+# *_msgs__*.hpp
+# *_msgs__*.py
+
+# --- 其他常用工具 ---
+# cmake build type dirs
+_release/
+Debug/
+Release/
+
+# Ccache
+.ccache/
+
+# Local envs, caches
+node_modules/
+npm-debug.log
+yarn-error.log
+ci.ref.yml

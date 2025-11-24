@@ -1,0 +1,207 @@
+name: AIM ROS 2526 Coursework CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  audit:
+    if: github.repository != 'unnc-aim/aim-ros2-2526-coursework'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check if first template commit
+        id: should_skip
+        shell: bash
+        run: |
+          set -euo pipefail
+          SUMMARY_FILE="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          COMMIT_COUNT=$(git rev-list --count HEAD || echo 0)
+          if [ "$COMMIT_COUNT" -le 1 ]; then
+            {
+              echo "# Checks skipped"
+              echo
+              echo "⏭️ Repository is still at the initial template commit; checks are skipped."
+            } >>"$SUMMARY_FILE"
+            echo "skip=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Detect unauthorized .github edits
+        id: file_check
+        if: steps.should_skip.outputs.skip == 'false'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          SUMMARY_FILE="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          {
+            echo "# File modification check"
+            echo
+          } >>"$SUMMARY_FILE"
+
+          if git rev-list --max-parents=0 HEAD >/dev/null 2>&1; then
+            INITIAL_COMMIT=$(git rev-list --max-parents=0 HEAD | tail -n1)
+          else
+            INITIAL_COMMIT="HEAD"
+          fi
+
+          CHANGED_FILES=$(git diff --name-only "$INITIAL_COMMIT"...HEAD || true)
+
+          if [ -z "$CHANGED_FILES" ]; then
+            echo "No changes detected compared to the template." >>"$SUMMARY_FILE"
+            echo "status=pass" >>"$GITHUB_OUTPUT"
+            echo "deduction=0" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Files changed compared to the template:" >>"$SUMMARY_FILE"
+          echo '```' >> "$SUMMARY_FILE"
+          echo "$CHANGED_FILES" >> "$SUMMARY_FILE"
+          echo '```' >> "$SUMMARY_FILE"
+
+          declare -a UNAUTHORIZED=()
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              .github|.github/*)
+                UNAUTHORIZED+=("$file")
+                ;;
+              *)
+                :
+                ;;
+            esac
+          done <<<"$CHANGED_FILES"
+
+          if [ ${#UNAUTHORIZED[@]} -gt 0 ]; then
+            echo "❌ Modifying files under .github is not allowed:" >>"$SUMMARY_FILE"
+            echo '```' >>"$SUMMARY_FILE"
+            printf '%s\n' "${UNAUTHORIZED[@]}" >>"$SUMMARY_FILE"
+            echo '```' >>"$SUMMARY_FILE"
+            echo "status=fail" >>"$GITHUB_OUTPUT"
+            echo "deduction=100" >>"$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+            echo "✅ No changes to .github detected — check passed." >>"$SUMMARY_FILE"
+          echo "status=pass" >>"$GITHUB_OUTPUT"
+          echo "deduction=0" >>"$GITHUB_OUTPUT"
+
+      - name: Lint git commit messages
+        id: git_check
+        if: steps.should_skip.outputs.skip == 'false'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          SUMMARY_FILE="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          {
+            echo "# Git commit message lint"
+            echo
+          } >>"$SUMMARY_FILE"
+
+          INITIAL_COMMIT=$(git rev-list --max-parents=0 HEAD)
+          COMMITS=$(git log --no-merges --pretty=format:'%H|%s' --all --not "$INITIAL_COMMIT")
+
+          if [ -z "$COMMITS" ]; then
+            echo "No commits to check." >>"$SUMMARY_FILE"
+            echo "status=pass" >>"$GITHUB_OUTPUT"
+            echo "deduction=0" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          TOTAL_VIOLATIONS=0
+          DETAILS=""
+
+          while IFS='|' read -r HASH SUBJECT; do
+            [ -z "$HASH" ] && continue
+            VIOLATION=""
+            LENGTH=${#SUBJECT}
+            if [ "$LENGTH" -lt 10 ] || [ "$LENGTH" -gt 50 ]; then
+              VIOLATION+="Length ${LENGTH} (required 10-50). "
+            fi
+            if ! [[ $SUBJECT =~ ^(feat|fix|docs|style|refactor|test|chore|perf|ci|build)(\([a-z0-9-]+\))?:\ [a-z].* ]]; then
+              VIOLATION+="Subject format does not follow the convention. "
+            fi
+            if printf '%s' "$SUBJECT" | grep -qP '[^\x00-\x7F]'; then
+              VIOLATION+="Subject must use ASCII characters only. "
+            fi
+            CLEAN_SUBJECT=$(printf '%s' "$SUBJECT" | sed -E 's/^[^:]+: //')
+            if ! [[ $CLEAN_SUBJECT =~ ^[a-z] ]]; then
+              VIOLATION+="The first character after the colon must be lowercase. "
+            fi
+            if [[ $SUBJECT =~ [.!?]$ ]]; then
+              VIOLATION+="Must not end with punctuation. "
+            fi
+
+            if [ -n "$VIOLATION" ]; then
+              TOTAL_VIOLATIONS=$((TOTAL_VIOLATIONS + 1))
+              SHORT_HASH=$(printf '%s' "$HASH" | cut -c1-7)
+              DETAILS+=$'['"$SHORT_HASH"$'] '"$SUBJECT"$'\n   Issues: '"$VIOLATION"$'\n'
+            fi
+          done <<<"$COMMITS"
+
+          if [ "$TOTAL_VIOLATIONS" -gt 0 ]; then
+            DEDUCTION=$((TOTAL_VIOLATIONS * 10))
+            echo "❌ Detected ${TOTAL_VIOLATIONS} commit message violations:" >>"$SUMMARY_FILE"
+            printf '\`\`\`\n%s\n\`\`\`\n' "$DETAILS" >>"$SUMMARY_FILE"
+            echo "status=fail" >>"$GITHUB_OUTPUT"
+            echo "deduction=$DEDUCTION" >>"$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+            echo "✅ All commit messages meet the policy requirements." >>"$SUMMARY_FILE"
+          echo "status=pass" >>"$GITHUB_OUTPUT"
+          echo "deduction=0" >>"$GITHUB_OUTPUT"
+
+      - name: Summarize deductions
+        if: always()
+        env:
+          SKIP: ${{ steps.should_skip.outputs.skip }}
+          FILE_STATUS: ${{ steps.file_check.outputs.status }}
+          FILE_DEDUCTION: ${{ steps.file_check.outputs.deduction }}
+          GIT_STATUS: ${{ steps.git_check.outputs.status }}
+          GIT_DEDUCTION: ${{ steps.git_check.outputs.deduction }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${SKIP:-true}" = "true" ]; then
+            exit 0
+          fi
+
+          SUMMARY_FILE="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          FILE_DEDUCTION=${FILE_DEDUCTION:-0}
+          GIT_DEDUCTION=${GIT_DEDUCTION:-0}
+          TOTAL_DEDUCTION=$((FILE_DEDUCTION + GIT_DEDUCTION))
+
+          RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
+          {
+            echo "# Deduction summary"
+            echo
+            # Avoid format strings that start with '-' to prevent printf from treating them as options.
+            printf '%s\n' "- File modification check: -$FILE_DEDUCTION pts (${FILE_STATUS:-not-run})"
+            printf '%s\n' "- Git commit messages: -$GIT_DEDUCTION pts (${GIT_STATUS:-not-run})"
+            echo
+            printf '%s\n' "## Total deductions: -$TOTAL_DEDUCTION pts"
+            echo
+          } >>"$SUMMARY_FILE"
+
+          if [ "$TOTAL_DEDUCTION" -eq 0 ]; then
+            {
+              echo "Step 1 assessment passed — please submit [link of this run (hover and copy link)](${RUN_URL}) and wait for review."
+              echo "Survey link: https://forms.cloud.microsoft/r/nC401VGfbe"
+            } >>"$SUMMARY_FILE"
+            exit 0
+          else
+            echo "⚠️ All deductions must be cleared before submitting the survey — please fix the issues above." >>"$SUMMARY_FILE"
+            exit 1
+          fi
